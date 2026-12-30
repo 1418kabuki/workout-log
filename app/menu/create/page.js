@@ -5,6 +5,7 @@ import { Plus, Trash2, Save } from "lucide-react"
 import useAuth from "../../utils/useAuth"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { workoutSetSchema } from "@/lib/validations"
 
 // 空の行を作る関数（新規行なのでidなし）
 const emptyRow = () => ({
@@ -24,6 +25,9 @@ const CreateItem = () => {
     const [rows, setRows] = useState([emptyRow()])
     const [loading, setLoading] = useState(true)
     const [hasExisting, setHasExisting] = useState(false)
+    const [formErrors, setFormErrors] = useState([])          // 画面下部に出すエラー文の一覧
+    const [invalidSets, setInvalidSets] = useState(new Set()) // エラーのあるセット（"行-セット" 形式）
+    const [submitting, setSubmitting] = useState(false)
     const router = useRouter()
     const searchParams = useSearchParams()
     const dateParam = searchParams.get("date") // "/menu/create?date=2026-06-08" のdateを取得。なければnull
@@ -112,16 +116,60 @@ const CreateItem = () => {
         ))
     }
 
+    // 送信前のチェック。全セットを確認し、エラー文の一覧とエラー箇所を返す
+    const validateRows = () => {
+        const messages = []
+        const invalid = new Set()
+        let setsToSave = 0
+
+        rows.forEach((row, rowIndex) => {
+            row.sets.forEach((set, setIndex) => {
+                const isEmpty = set.weight === "" && set.reps === ""
+                // 新規で重量・回数どちらも空のセットは「未入力」としてスキップ（従来通り）
+                if (!set.id && isEmpty) return
+
+                setsToSave++
+                const parsed = workoutSetSchema.safeParse({
+                    exercise: row.exercise,
+                    weight: set.weight,
+                    reps: set.reps,
+                })
+                if (!parsed.success) {
+                    invalid.add(`${rowIndex}-${setIndex}`)
+                    const label = row.exercise.trim() || `${rowIndex + 1}行目`
+                    messages.push(`${label} Set ${setIndex + 1}：${parsed.error.issues[0].message}`)
+                }
+            })
+        })
+
+        if (setsToSave === 0) messages.push("1セット以上、重量と回数を入力してください")
+        return { messages, invalid }
+    }
+
+    // APIのレスポンスを確認し、失敗ならサーバーからのメッセージでエラーにする
+    const ensureOk = async (response) => {
+        if (response.ok) return
+        const json = await response.json().catch(() => ({}))
+        throw new Error(json.message || "記録の保存に失敗しました")
+    }
+
     // 保存（既存セットは更新、新規セットは追加。空のセットはスキップ）
     const handleSubmit = async (e) => {
         e.preventDefault()
+
+        const { messages, invalid } = validateRows()
+        setFormErrors(messages)
+        setInvalidSets(invalid)
+        if (messages.length > 0) return
+
+        setSubmitting(true)
         try {
             const groupId = crypto.randomUUID()
             for (const row of rows) {
                 for (const set of row.sets) {
                     if (set.id) {
                         // 既存セット → PUT で更新
-                        await fetch(`/api/menu/update/${set.id}`, {
+                        const res = await fetch(`/api/menu/update/${set.id}`, {
                             method: "PUT",
                             headers: {
                                 "Content-Type": "application/json",
@@ -136,10 +184,11 @@ const CreateItem = () => {
                                 email: loginUserEmail,
                             })
                         })
+                        await ensureOk(res)
                     } else {
                         // 新規セット → POST で作成（空はスキップ）
-                        if (!set.weight || !set.reps) continue
-                        await fetch(`/api/menu/create`, {
+                        if (set.weight === "" && set.reps === "") continue
+                        const res = await fetch(`/api/menu/create`, {
                             method: "POST",
                             headers: {
                                 "Accept": "application/json",
@@ -157,12 +206,15 @@ const CreateItem = () => {
                                 createdAt: `${date}T12:00:00`,
                             })
                         })
+                        await ensureOk(res)
                     }
                 }
             }
             router.push("/records")
-        } catch {
-            alert("記録の保存に失敗しました")
+        } catch (err) {
+            setFormErrors([err.message || "記録の保存に失敗しました"])
+        } finally {
+            setSubmitting(false)
         }
     }
 
@@ -235,7 +287,7 @@ const CreateItem = () => {
 
                                 {/* セット */}
                                 {row.sets.map((set, setIndex) => (
-                                    <div key={setIndex} className="grid grid-cols-[1fr_auto_1fr] items-center gap-[0.3rem] rounded-[0.8rem] border border-border bg-[#fafafa] p-[0.5rem]">
+                                    <div key={setIndex} className={`grid grid-cols-[1fr_auto_1fr] items-center gap-[0.3rem] rounded-[0.8rem] border bg-[#fafafa] p-[0.5rem] ${invalidSets.has(`${rowIndex}-${setIndex}`) ? "border-destructive" : "border-border"}`}>
                                         <input
                                             value={set.weight}
                                             onChange={(e) => updateSet(rowIndex, setIndex, "weight", e.target.value)}
@@ -279,13 +331,23 @@ const CreateItem = () => {
                         種目を追加
                     </Button>
 
+                    {/* エラーメッセージ */}
+                    {formErrors.length > 0 && (
+                        <ul role="alert" className="mb-[1.5rem] list-none rounded-[0.8rem] border border-destructive/30 bg-destructive/5 px-[1.4rem] py-[1rem] text-[1.3rem] text-destructive">
+                            {formErrors.map((message, i) => (
+                                <li key={i}>{message}</li>
+                            ))}
+                        </ul>
+                    )}
+
                     {/* 保存ボタン */}
                     <Button
                         type="submit"
+                        disabled={submitting}
                         className="h-auto w-full justify-center rounded-[1rem] bg-gradient-to-br from-[#FF63A4] to-[#FFD873] py-[1.3rem] text-[1.6rem] font-semibold text-white hover:opacity-90"
                     >
                         <Save size={18} />
-                        保存する
+                        {submitting ? "保存中..." : "保存する"}
                     </Button>
                 </form>
             </Card>

@@ -5,17 +5,37 @@ import { User, Mail, Lock, UserPlus } from "lucide-react"
 import Link from "next/link"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { registerSchema, formatZodError } from "@/lib/validations"
 
-const inputClass = "mb-0 w-full rounded-[1rem] border border-border py-[1.2rem] pl-[4rem] pr-[1.4rem] text-[1.5rem] outline-none box-border focus:ring-2 focus:ring-ring/50 focus:border-ring"
+// aria-invalid が付いた入力欄は枠を赤くする
+const inputClass = "mb-0 w-full rounded-[1rem] border border-border py-[1.2rem] pl-[4rem] pr-[1.4rem] text-[1.5rem] outline-none box-border focus:ring-2 focus:ring-ring/50 focus:border-ring aria-invalid:border-destructive aria-invalid:ring-destructive/20"
+
+// 入力欄の下に出すエラーメッセージ
+const FieldError = ({ messages }) =>
+    messages?.length ? (
+        <p className="mb-0 mt-[0.6rem] text-[1.2rem] text-destructive">{messages[0]}</p>
+    ) : null
 
 const Register = () => {
     const [name, setName] = useState("")
     const [email, setEmail] = useState("")
     const [password, setPassword] = useState("")
+    const [errors, setErrors] = useState({})
+    const [submitting, setSubmitting] = useState(false)
     const router = useRouter()
 
     const handleSubmit = async (e) => {
         e.preventDefault()
+
+        // 送信前にブラウザ側でもチェック（APIと同じルールを使う）
+        const parsed = registerSchema.safeParse({ name, email, password })
+        if (!parsed.success) {
+            setErrors(formatZodError(parsed.error).errors)
+            return
+        }
+        setErrors({})
+        setSubmitting(true)
+
         try {
             const response = await fetch(`/api/user/register`, {
                 method: "POST",
@@ -23,17 +43,26 @@ const Register = () => {
                     "Accept": "application/json",
                     "Content-Type": "application/json"
                 },
-                body: JSON.stringify({
-                    name: name,
-                    email: email,
-                    password: password
-                })
+                body: JSON.stringify(parsed.data)
             })
             const jsonData = await response.json()
+
+            // 失敗時（入力エラー・メール重複など）はログイン画面へ進まない
+            if (!response.ok) {
+                if (jsonData.errors) {
+                    setErrors(jsonData.errors)
+                } else {
+                    alert(jsonData.message || "ユーザー登録失敗")
+                }
+                return
+            }
+
             alert(jsonData.message)
             router.push("/user/login")
         } catch {
             alert("ユーザー登録失敗")
+        } finally {
+            setSubmitting(false)
         }
     }
 
@@ -55,7 +84,7 @@ const Register = () => {
                     新規登録
                 </h1>
 
-                <form onSubmit={handleSubmit}>
+                <form onSubmit={handleSubmit} noValidate>
                     {/* 名前 */}
                     <div className="mb-[1.8rem]">
                         <label className="mb-[0.8rem] block text-[1.3rem] font-semibold text-[#383c42]">
@@ -70,8 +99,10 @@ const Register = () => {
                                 placeholder="お名前を入力"
                                 required
                                 className={inputClass}
+                                aria-invalid={!!errors.name}
                             />
                         </div>
+                        <FieldError messages={errors.name} />
                     </div>
 
                     {/* メールアドレス */}
@@ -84,12 +115,14 @@ const Register = () => {
                             <input
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
-                                type="text"
+                                type="email"
                                 placeholder="example@email.com"
                                 required
                                 className={inputClass}
+                                aria-invalid={!!errors.email}
                             />
                         </div>
+                        <FieldError messages={errors.email} />
                     </div>
 
                     {/* パスワード */}
@@ -103,20 +136,23 @@ const Register = () => {
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
                                 type="password"
-                                placeholder="パスワードを入力"
+                                placeholder="8文字以上で入力"
                                 required
                                 className={inputClass}
+                                aria-invalid={!!errors.password}
                             />
                         </div>
+                        <FieldError messages={errors.password} />
                     </div>
 
                     {/* 登録ボタン */}
                     <Button
                         type="submit"
+                        disabled={submitting}
                         className="h-auto w-full justify-center rounded-[1rem] bg-gradient-to-br from-[#FF63A4] to-[#FFD873] py-[1.3rem] text-[1.6rem] font-semibold text-white hover:opacity-90"
                     >
                         <UserPlus size={18} />
-                        登録する
+                        {submitting ? "登録中..." : "登録する"}
                     </Button>
                 </form>
 
