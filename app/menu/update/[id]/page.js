@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import useAuth from "../../../utils/useAuth"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { updateWorkoutSchema, formatZodError } from "@/lib/validations"
 
 const inputClass = "mb-[1rem] w-full rounded-[0.8rem] border border-border px-[1.2rem] py-[0.9rem] text-[1.4rem] outline-none box-border focus:ring-2 focus:ring-ring/50 focus:border-ring"
 
@@ -37,6 +38,16 @@ const UpdateData = (context) => {
     const handleSubmit = async (e) => {
         e.preventDefault()
         const params = await context.params
+
+        // 送信前にチェック（"60abc" や "10.5回" などをここで弾く）
+        const parsed = updateWorkoutSchema.safeParse({
+            exercise, weight, reps, image, memo, email: loginUserEmail
+        })
+        if (!parsed.success) {
+            alert(formatZodError(parsed.error).message)
+            return
+        }
+
         try {
             const response = await fetch(`/api/menu/update/${params.id}`, {
                 method: "PUT",
@@ -45,18 +56,11 @@ const UpdateData = (context) => {
                     "Content-Type": "application/json",
                     "Authorization": `Bearer ${localStorage.getItem("token")}`
                 },
-                body: JSON.stringify({
-                    exercise: exercise,
-                    weight: parseFloat(weight),
-                    image: image,
-                    reps: parseInt(reps),
-                    memo: memo,
-                    email: loginUserEmail
-                })
+                body: JSON.stringify(parsed.data)
             })
             const jsonData = await response.json()
             alert(jsonData.message)
-            router.push("/")
+            if (response.ok) router.push("/")
         } catch {
             alert("メニュー編集失敗")
         }

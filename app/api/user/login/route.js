@@ -1,11 +1,23 @@
 import { NextResponse } from "next/server"
 import { SignJWT } from "jose"
 import prisma from '@/lib/prisma'
+import { loginSchema, formatZodError } from '@/lib/validations'
 
 
 export async function POST(request) {
-  const reqBody = await request.json();
-  const { email, password } = reqBody;
+  let reqBody
+  try {
+    reqBody = await request.json();
+  } catch {
+    return NextResponse.json({ message: "リクエストの形式が正しくありません" }, { status: 400 })
+  }
+
+  // 入力チェック（ルールは lib/validations.js）
+  const parsed = loginSchema.safeParse(reqBody)
+  if (!parsed.success) {
+    return NextResponse.json(formatZodError(parsed.error), { status: 400 })
+  }
+  const { email, password } = parsed.data;
 
   try {
     const user = await prisma.user.findFirst({
@@ -18,7 +30,7 @@ export async function POST(request) {
       if (password === user.password) {
 
         const secretKey = new TextEncoder().encode("workout-app")
-        const payload = { email: reqBody.email, }
+        const payload = { email: email, }
         const token = await new SignJWT(payload) .setProtectedHeader({alg: "HS256"}) .setExpirationTime("1d") .sign(secretKey)
 
         return NextResponse.json({ message: "ログイン成功", token: token })
